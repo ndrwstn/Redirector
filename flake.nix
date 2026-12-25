@@ -438,6 +438,7 @@
                   redirects = [
                     {
                       description = "Example redirect";
+                      exampleUrl = "https://example.com/foo";
                       includePattern = "^https://example\\.com/(.*)";
                       redirectUrl = "https://other.example/$1";
                       patternType = "R";

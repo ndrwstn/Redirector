@@ -171,6 +171,13 @@ function normalizeManagedRedirects(redirects) {
 		try {
 			var redirect = new Redirect(redirects[i]);
 			redirect.compile();
+			if (redirect.exampleUrl) {
+				try {
+					redirect.updateExampleResult();
+				} catch (e) {
+					log('Could not evaluate example URL for managed redirect #' + (i + 1) + ': ' + (e && e.message ? e.message : e), true);
+				}
+			}
 			normalized.push(redirect.toObject());
 		} catch (e) {
 			log('Ignoring invalid managed redirect #' + (i + 1) + ': ' + (e && e.message ? e.message : e), true);
