@@ -1,4 +1,5 @@
 var REDIRECTS = []; // The global redirects list...
+var MANAGED_REDIRECTS = []; // Read-only redirects from managed storage.
 var options = {
 	isSyncEnabled : false
 };
@@ -59,6 +60,34 @@ function renderRedirects() {
 	}
 }
 
+function renderManagedRedirects() {
+	let container = el('.managed-redirect-rows');
+	let section = el('#managed-redirects');
+	if (!container || !section) {
+		return;
+	}
+	container.textContent = '';
+	if (MANAGED_REDIRECTS.length === 0) {
+		section.classList.add('hidden');
+		return;
+	}
+	section.classList.remove('hidden');
+	for (let r of MANAGED_REDIRECTS) {
+		let node = template.cloneNode(true);
+		node.removeAttribute('id');
+		node.classList.add('managed-redirect-row');
+		for (let button of node.querySelectorAll('button')) {
+			button.remove();
+		}
+		let toggle = node.querySelector('.toggle-container');
+		if (toggle) {
+			toggle.remove();
+		}
+		dataBind(node, r);
+		container.appendChild(node);
+	}
+}
+
 function renderSingleRedirect(node, redirect, index) {
 
 	//Add extra props to help with rendering...
@@ -92,7 +121,7 @@ function renderSingleRedirect(node, redirect, index) {
 
 function updateBindings() {
 
-	let nodes = document.querySelectorAll('.redirect-row');
+	let nodes = document.querySelectorAll('.redirect-rows .redirect-row');
 
 	if (nodes.length !== REDIRECTS.length) {
 		throw new Error('Mismatch in lengths, Redirects are ' + REDIRECTS.length + ', nodes are ' + nodes.length)
@@ -273,9 +302,12 @@ function pageLoad() {
 	//Need to proxy this through the background page, because Firefox gives us dead objects
 	//nonsense when accessing chrome.storage directly.
 	chrome.runtime.sendMessage({type: "get-redirects"}, function(response) {
-		console.log('Received redirects message, count=' + response.redirects.length);
+		console.log('Received redirects message, count=' + response.redirects.length + ', managed=' + (response.managedRedirects || []).length);
 		for (var i=0; i < response.redirects.length; i++) {
 			REDIRECTS.push(new Redirect(response.redirects[i]));
+		}
+		for (var j=0; j < (response.managedRedirects || []).length; j++) {
+			MANAGED_REDIRECTS.push(new Redirect(response.managedRedirects[j]));
 		}
 
 		if (response.redirects.length === 0) {
@@ -299,6 +331,7 @@ function pageLoad() {
 				}
 			));
 		}
+		renderManagedRedirects();
 		renderRedirects();
 	});
 
