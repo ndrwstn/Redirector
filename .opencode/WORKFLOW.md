@@ -112,3 +112,5 @@ Load the extension in a browser to verify runtime behavior when needed.
 `dev` is the long-term integration source for local Nix/Home Manager use. Its `flake.nix` builds the XPI with the fork add-on ID (`{f5b3c6db-d5f9-4ea0-ad74-313265f48ded}`); `pr/<topic>` builds with the upstream ID from `manifest.json`. Keep the fork ID commit out of PR branches; when merging a PR into `dev`, preserve this dev-only difference. `dev` also carries `.opencode/`, which PR branches must never include.
 
 `dev` also carries its own fourth version component in `manifest.json` (currently `3.5.4.1`) so Firefox treats dev builds as updates over the upstream version. Keep it ahead of upstream when syncing: when upstream's version is `X.Y.Z`, dev should be `X.Y.Z.1` (or higher, if the same upstream version has already been used on dev). Do not carry the dev version bump into PR branches.
+
+See `NIX.md` in this directory for flake, Home Manager, and managed-rule usage.
