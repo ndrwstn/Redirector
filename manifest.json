@@ -23,7 +23,7 @@
     "https://*/*",
     "notifications"
   ],
-  "applications": {
+  "browser_specific_settings": {
     "gecko": {
       "id": "redirector@einaregilsson.com"
     }

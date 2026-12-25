@@ -171,8 +171,8 @@
 								<div data-show="patternDesc">
 									<label>Hint:</label><p data-bind="patternDesc"></p>
 								</div>
-								<div>
-									<label>Example:</label> <p><span class="error" data-show="r.error" data-bind="error"></span><span data-show="exampleResult" data-bind="exampleUrl"></span> <span class="arrow">&rarr;</span> <span data-bind="exampleResult"></span></p>
+								<div data-show="exampleUrl">
+									<label>Example:</label> <p><span class="error" data-show="error" data-bind="error"></span><span data-show="exampleResult" data-bind="exampleUrl"></span> <span class="arrow">&rarr;</span> <span data-bind="exampleResult"></span></p>
 								</div>
 								<div>
 									<label>Applies to:</label> <p data-bind="appliesToText"></p>
@@ -200,6 +200,13 @@
 						</div>
 					</div>
 				<label id="storage-sync-option"><input type="checkbox" /> Enable Storage Sync</label>
+			</div>
+
+			<!-- Redirects supplied by managed storage (read-only) -->
+			<div id="managed-redirects" class="hidden">
+				<h3>Managed Redirects</h3>
+				<p class="managed-note">These redirects are configured outside Redirector and cannot be edited here.</p>
+				<div class="redirect-table managed-redirect-rows"></div>
 			</div>
 
 			<footer>

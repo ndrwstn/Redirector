@@ -18,6 +18,8 @@ var storageArea = chrome.storage.local;
 //Redirects partitioned by request type, so we have to run through
 //the minimum number of redirects for each request.
 var partitionedRedirects = {};
+//Read-only redirects supplied through managed storage, e.g. by Nix/Home Manager.
+var managedRedirects = [];
 
 //Cache of urls that have just been redirected to. They will not be redirected again, to
 //stop recursive redirects, and endless redirect chains.
@@ -144,6 +146,72 @@ function monitorChanges(changes, namespace) {
 }
 chrome.storage.onChanged.addListener(monitorChanges);
 
+//Compiles a list of redirects, skipping rules with invalid patterns instead of
+//letting one bad rule break all redirects.
+function compileRedirects(redirects, source) {
+	var compiled = [];
+	for (var i = 0; i < redirects.length; i++) {
+		try {
+			var redirect = new Redirect(redirects[i]);
+			redirect.compile();
+			compiled.push(redirect);
+		} catch (e) {
+			log('Ignoring invalid ' + source + ' redirect #' + (i + 1) + ': ' + (e && e.message ? e.message : e), true);
+		}
+	}
+	return compiled;
+}
+
+function normalizeManagedRedirects(redirects) {
+	var normalized = [];
+	if (!Array.isArray(redirects)) {
+		return normalized;
+	}
+	for (var i = 0; i < redirects.length; i++) {
+		try {
+			var redirect = new Redirect(redirects[i]);
+			redirect.compile();
+			if (redirect.exampleUrl) {
+				try {
+					redirect.updateExampleResult();
+				} catch (e) {
+					log('Could not evaluate example URL for managed redirect #' + (i + 1) + ': ' + (e && e.message ? e.message : e), true);
+				}
+			}
+			normalized.push(redirect.toObject());
+		} catch (e) {
+			log('Ignoring invalid managed redirect #' + (i + 1) + ': ' + (e && e.message ? e.message : e), true);
+		}
+	}
+	return normalized;
+}
+
+//Managed storage is optional. A missing manifest reports an error through
+//runtime.lastError and simply means there are no managed redirects.
+function loadManagedRedirects(callback) {
+	if (!chrome.storage.managed || !chrome.storage.managed.get) {
+		managedRedirects = [];
+		callback();
+		return;
+	}
+	try {
+		chrome.storage.managed.get({redirects: []}, function(obj) {
+			var err = chrome.runtime.lastError;
+			if (err) {
+				log('No managed redirects: ' + err.message);
+				managedRedirects = [];
+			} else {
+				managedRedirects = normalizeManagedRedirects(obj && obj.redirects);
+			}
+			callback();
+		});
+	} catch (e) {
+		log('Failed to read managed redirects: ' + (e && e.message ? e.message : e), true);
+		managedRedirects = [];
+		callback();
+	}
+}
+
 //Creates a filter to pass to the listener so we don't have to run through
 //all the redirects for all the request types we don't have any redirects for anyway.
 function createFilter(redirects) {
@@ -172,8 +240,7 @@ function createPartitionedRedirects(redirects) {
 	var partitioned = {};
 
 	for (var i = 0; i < redirects.length; i++) {
-		var redirect = new Redirect(redirects[i]);
-		redirect.compile();
+		var redirect = redirects[i];
 		for (var j=0; j<redirect.appliesTo.length;j++) {
 			var requestType = redirect.appliesTo[j];
 			if (partitioned[requestType]) {
@@ -192,28 +259,32 @@ function setUpRedirectListener() {
 	chrome.webRequest.onBeforeRequest.removeListener(checkRedirects); //Unsubscribe first, in case there are changes...
 	chrome.webNavigation.onHistoryStateUpdated.removeListener(checkHistoryStateRedirects);
 
-	storageArea.get({redirects:[]}, function(obj) {
-		var redirects = obj.redirects;
-		if (redirects.length == 0) {
-			log('No redirects defined, not setting up listener');
-			return;
-		}
-
-		partitionedRedirects = createPartitionedRedirects(redirects);
-		var filter = createFilter(redirects);
-
-		log('Setting filter for listener: ' + JSON.stringify(filter));
-		chrome.webRequest.onBeforeRequest.addListener(checkRedirects, filter, ["blocking"]);
-
-		if (partitionedRedirects.history) {
-			log('Adding HistoryState Listener');
-
-			let filter = { url : []};
-			for (let r of partitionedRedirects.history) {
-				filter.url.push({urlMatches: r._preparePattern(r.includePattern)});
+	loadManagedRedirects(function() {
+		storageArea.get({redirects:[]}, function(obj) {
+			var userRedirects = Array.isArray(obj.redirects) ? obj.redirects : [];
+			var redirects = compileRedirects(managedRedirects.concat(userRedirects), 'configured');
+			if (redirects.length == 0) {
+				partitionedRedirects = {};
+				log('No redirects defined, not setting up listener');
+				return;
 			}
-			chrome.webNavigation.onHistoryStateUpdated.addListener(checkHistoryStateRedirects, filter);
-		}
+
+			partitionedRedirects = createPartitionedRedirects(redirects);
+			var filter = createFilter(redirects);
+
+			log('Setting filter for listener: ' + JSON.stringify(filter));
+			chrome.webRequest.onBeforeRequest.addListener(checkRedirects, filter, ["blocking"]);
+
+			if (partitionedRedirects.history) {
+				log('Adding HistoryState Listener');
+
+				let filter = { url : []};
+				for (let r of partitionedRedirects.history) {
+					filter.url.push({urlMatches: r._preparePattern(r.includePattern)});
+				}
+				chrome.webNavigation.onHistoryStateUpdated.addListener(checkHistoryStateRedirects, filter);
+			}
+		});
 	});
 }
 
@@ -263,32 +334,47 @@ function updateIcon() {
 chrome.runtime.onMessage.addListener(
 	function(request, sender, sendResponse) {
 		log('Received background message: ' + JSON.stringify(request));
+		if (sender && sender.id && sender.id !== chrome.runtime.id) {
+			log('Ignoring message from another extension: ' + sender.id, true);
+			return false;
+		}
 		if (request.type == 'get-redirects') {
 			log('Getting redirects from storage');
-			storageArea.get({
-				redirects: []
-			}, function (obj) {
-				log('Got redirects from storage: ' + JSON.stringify(obj));
-				sendResponse(obj);
-				log('Sent redirects to content page');
+			loadManagedRedirects(function() {
+				storageArea.get({
+					redirects: []
+				}, function (obj) {
+					log('Got redirects from storage: ' + JSON.stringify(obj));
+					sendResponse({
+						redirects: Array.isArray(obj.redirects) ? obj.redirects : [],
+						managedRedirects: managedRedirects
+					});
+					log('Sent redirects to content page');
+				});
 			});
 		} else if (request.type == 'save-redirects') {
-			console.log('Saving redirects, count=' + request.redirects.length);
-			delete request.type;
-			storageArea.set(request, function (a) {
-				if(chrome.runtime.lastError) {
-				 if(chrome.runtime.lastError.message.indexOf("QUOTA_BYTES_PER_ITEM quota exceeded")>-1){
-					log("Redirects failed to save as size of redirects larger than allowed limit per item by Sync");
-					sendResponse({
-						message: "Redirects failed to save as size of redirects larger than what's allowed by Sync. Refer Help Page"
-					});
-				 }
+			var redirects = Array.isArray(request.redirects) ? request.redirects : [];
+			console.log('Saving redirects, count=' + redirects.length);
+			storageArea.set({redirects: redirects}, function () {
+				var err = chrome.runtime.lastError;
+				if (err) {
+					if (err.message.indexOf("QUOTA_BYTES_PER_ITEM quota exceeded") > -1) {
+						log("Redirects failed to save as size of redirects larger than allowed limit per item by Sync");
+						sendResponse({
+							message: "Redirects failed to save as size of redirects larger than what's allowed by Sync. Refer Help Page"
+						});
+					} else {
+						log('Failed saving redirects: ' + err.message);
+						sendResponse({
+							message: "Redirects failed to save: " + err.message
+						});
+					}
 				} else {
-				log('Finished saving redirects to storage');
-				sendResponse({
-					message: "Redirects saved"
-				});
-			}
+					log('Finished saving redirects to storage');
+					sendResponse({
+						message: "Redirects saved"
+					});
+				}
 			});
 		} else if (request.type == 'update-icon') {
 			updateIcon();
