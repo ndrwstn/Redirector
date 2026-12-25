@@ -8,6 +8,7 @@ def get_files_to_zip():
 		r'\.(py|sh|pem)$', #file endings
 		r'(\\|/)\.', #hidden files
 		r'package\.json|icon\.html', #file names
+		r'(\\|/)(flake\.nix|flake\.lock|result)$', #nix files
 		r'(\\|/)(promo|unittest|build)(\\|/)' #folders
 	]
 
@@ -47,7 +48,7 @@ def create_addon(files, browser):
 		if f.endswith('manifest.json'):
 			manifest = json.load(open(f))
 			if browser != 'firefox':
-				del manifest['applications'] #Firefox specific, and causes warnings in other browsers...
+				manifest.pop('browser_specific_settings', None) #Firefox specific, and causes warnings in other browsers...
 
 
 			if browser == 'firefox':
