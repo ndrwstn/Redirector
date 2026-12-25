@@ -171,7 +171,7 @@
         let
           cfg = config.redirector;
           defaultPackage = self.packages.${pkgs.stdenv.hostPlatform.system}.redirector-xpi;
-          extid = cfg.package.extid or (throw "redirector.package must provide passthru.extid");
+          extid = cfg.extid;
           selectedBrowsers =
             if cfg.browsers != null then
               cfg.browsers
@@ -206,10 +206,26 @@
             "other"
           ];
 
-          managedPaths = {
-            firefox = ".mozilla/managed-storage";
-            librewolf = ".librewolf/managed-storage";
-          };
+          managedPaths =
+            if pkgs.stdenv.hostPlatform.isDarwin then
+              {
+                firefox = "Library/Application Support/Mozilla/ManagedStorage";
+                librewolf = "Library/Application Support/LibreWolf/ManagedStorage";
+              }
+            else
+              {
+                firefox = ".mozilla/managed-storage";
+                librewolf = ".librewolf/managed-storage";
+              };
+
+          hasLibrewolfGlobalSetting = key:
+            (config.programs ? librewolf)
+            && (config.programs.librewolf ? settings)
+            && (builtins.hasAttr key config.programs.librewolf.settings);
+          hasExplicitAutoDisableScopes = browser:
+            browser == "librewolf" && hasLibrewolfGlobalSetting "extensions.autoDisableScopes";
+          hasExplicitSignaturePref = browser:
+            browser == "librewolf" && hasLibrewolfGlobalSetting "xpinstall.signatures.required";
 
           ruleToJson = rule: {
             inherit (rule)
@@ -254,6 +270,18 @@
                 The package must expose passthru.extid/addonId and use the same
                 layout: the XPI at $out/redirector.xpi and under
                 $out/share/mozilla/extensions/.
+              '';
+            };
+
+            extid = lib.mkOption {
+              type = lib.types.str;
+              default = cfg.package.extid or (throw "redirector.package must provide passthru.extid");
+              defaultText = lib.literalExpression "redirector.package.extid";
+              description = ''
+                Gecko add-on ID used for policy keys and managed-storage
+                filenames. Defaults to redirector.package.extid. Override this
+                when installing an XPI with a different ID outside this module
+                (for example, an upstream AMO build).
               '';
             };
 
@@ -419,7 +447,9 @@
               '';
               description = ''
                 Read-only rules written to managed storage (storage.managed) for
-                each selected browser. Requires redirector.install = true.
+                each selected browser. Works with or without redirector.install:
+                when the XPI is installed by another policy overlay, leave
+                install = false and set extid if its ID differs from package.extid.
                 Changes take effect after a full browser restart. Rules with
                 invalid regular expressions are ignored by the extension at runtime.
               '';
@@ -427,19 +457,11 @@
           };
 
           config = lib.mkMerge [
-            {
-              assertions = [
-                {
-                  assertion = cfg.managed == null || cfg.install;
-                  message = "redirector.managed requires redirector.install = true.";
-                }
-              ];
-            }
-            (lib.mkIf cfg.install {
+            (lib.mkIf (cfg.install || cfg.managed != null) {
               assertions = [
                 {
                   assertion = selectedBrowsers != [ ];
-                  message = "redirector.install requires at least one enabled browser (programs.firefox.enable or programs.librewolf.enable), or set redirector.browsers.";
+                  message = "redirector.install or redirector.managed requires at least one enabled browser (programs.firefox.enable or programs.librewolf.enable), or set redirector.browsers.";
                 }
               ]
               ++ lib.concatMap (browser: [
@@ -447,6 +469,10 @@
                   assertion = config.programs.${browser}.enable;
                   message = "redirector.browsers includes ${browser}, but programs.${browser}.enable is false.";
                 }
+              ]) selectedBrowsers;
+            })
+            (lib.mkIf cfg.install {
+              assertions = lib.concatMap (browser: [
                 {
                   assertion = methodFor browser != "policy" || wrapped browser;
                   message = "redirector.installMethod = \"policy\" requires Home Manager to wrap ${browser} (programs.${browser}.package != null).";
@@ -465,11 +491,13 @@
               programs = lib.genAttrs selectedBrowsers (browser: {
                 profiles = lib.genAttrs cfg.profiles.${browser} (_: {
                   settings = lib.mkMerge [
-                    (lib.mkIf cfg.allowUnsigned {
-                      "xpinstall.signatures.required" = false;
+                    (lib.mkIf (cfg.allowUnsigned && !(hasExplicitSignaturePref browser)) {
+                      "xpinstall.signatures.required" = lib.mkDefault false;
                     })
-                    (lib.mkIf (methodFor browser == "profile") {
-                      "extensions.autoDisableScopes" = 14;
+                    (lib.mkIf (
+                      (methodFor browser == "profile") && !(hasExplicitAutoDisableScopes browser)
+                    ) {
+                      "extensions.autoDisableScopes" = lib.mkDefault 14;
                     })
                   ];
                   extensions.packages = lib.mkIf (methodFor browser == "profile") [ cfg.package ];
@@ -486,16 +514,15 @@
                   })
                 ];
               });
-
-              home.file = lib.mkIf (cfg.managed != null) (
-                lib.listToAttrs (
-                  map (
-                    browser:
-                    lib.nameValuePair "${managedPaths.${browser}}/${extid}.json" {
-                      text = managedManifest;
-                    }
-                  ) selectedBrowsers
-                )
+            })
+            (lib.mkIf (cfg.managed != null) {
+              home.file = lib.listToAttrs (
+                map (
+                  browser:
+                  lib.nameValuePair "${managedPaths.${browser}}/${extid}.json" {
+                    text = managedManifest;
+                  }
+                ) selectedBrowsers
               );
             })
           ];
