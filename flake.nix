@@ -159,8 +159,8 @@
       checks = forAllSystems (pkgs: (perSystem pkgs).checks);
       formatter = forAllSystems (pkgs: (perSystem pkgs).formatter);
 
-      # Installs the extension into Home Manager managed Firefox/LibreWolf profiles.
-      # Declarative rule management is added in a later phase.
+      # Installs the extension into Home Manager managed Firefox/LibreWolf profiles,
+      # and optionally writes declarative rules to managed storage.
       homeModules.default =
         {
           config,
@@ -189,6 +189,56 @@
             else
               "profile";
           wrapped = browser: config.programs.${browser}.package != null;
+
+          redirectRequestTypes = [
+            "main_frame"
+            "sub_frame"
+            "stylesheet"
+            "font"
+            "script"
+            "image"
+            "imageset"
+            "media"
+            "object"
+            "object_subrequest"
+            "xmlhttprequest"
+            "history"
+            "other"
+          ];
+
+          managedPaths = {
+            firefox = ".mozilla/managed-storage";
+            librewolf = ".librewolf/managed-storage";
+          };
+
+          ruleToJson = rule: {
+            inherit (rule)
+              description
+              exampleUrl
+              exampleResult
+              includePattern
+              excludePattern
+              patternDesc
+              redirectUrl
+              patternType
+              processMatches
+              disabled
+              appliesTo
+              ;
+          };
+
+          managedData =
+            if cfg.managed == null then
+              { }
+            else
+              { redirects = map ruleToJson cfg.managed.redirects; };
+
+          managedManifest = builtins.toJSON {
+            name = extid;
+            description = "Redirector managed rules";
+            type = "storage";
+            data = managedData;
+          };
         in
         {
           options.redirector = {
@@ -266,55 +316,189 @@
                 - auto: policy when Home Manager wraps the browser, else profile.
               '';
             };
+
+            managed = lib.mkOption {
+              type = lib.types.nullOr (
+                lib.types.submodule {
+                  options.redirects = lib.mkOption {
+                    type = lib.types.listOf (
+                      lib.types.submodule {
+                        options = {
+                          description = lib.mkOption {
+                            type = lib.types.str;
+                            default = "";
+                            description = "Short description shown for the redirect.";
+                          };
+
+                          exampleUrl = lib.mkOption {
+                            type = lib.types.str;
+                            default = "";
+                            description = "Example URL shown in the settings page.";
+                          };
+
+                          exampleResult = lib.mkOption {
+                            type = lib.types.str;
+                            default = "";
+                            description = "Expected result for exampleUrl, shown in the settings page.";
+                          };
+
+                          includePattern = lib.mkOption {
+                            type = lib.types.str;
+                            description = "Wildcard or regular expression matched against request URLs.";
+                          };
+
+                          excludePattern = lib.mkOption {
+                            type = lib.types.str;
+                            default = "";
+                            description = "Optional pattern that excludes matching URLs.";
+                          };
+
+                          patternDesc = lib.mkOption {
+                            type = lib.types.str;
+                            default = "";
+                            description = "Optional hint shown for the pattern.";
+                          };
+
+                          redirectUrl = lib.mkOption {
+                            type = lib.types.str;
+                            description = "Destination URL; $1, $2, ... refer to pattern captures.";
+                          };
+
+                          patternType = lib.mkOption {
+                            type = lib.types.enum [
+                              "W"
+                              "R"
+                            ];
+                            default = "W";
+                            description = "Pattern type: W (wildcard) or R (regular expression).";
+                          };
+
+                          processMatches = lib.mkOption {
+                            type = lib.types.enum [
+                              "noProcessing"
+                              "urlEncode"
+                              "urlDecode"
+                              "doubleUrlDecode"
+                              "base64decode"
+                            ];
+                            default = "noProcessing";
+                            description = "Processing applied to captured matches before substitution.";
+                          };
+
+                          disabled = lib.mkOption {
+                            type = lib.types.bool;
+                            default = false;
+                            description = "Whether the managed rule is disabled.";
+                          };
+
+                          appliesTo = lib.mkOption {
+                            type = lib.types.listOf (lib.types.enum redirectRequestTypes);
+                            default = [ "main_frame" ];
+                            description = "Request types the rule applies to.";
+                          };
+                        };
+                      }
+                    );
+                    default = [ ];
+                    description = "Rules written to managed storage, evaluated before user rules.";
+                  };
+                }
+              );
+              default = null;
+              example = lib.literalExpression ''
+                {
+                  redirects = [
+                    {
+                      description = "Example redirect";
+                      includePattern = "^https://example\\.com/(.*)";
+                      redirectUrl = "https://other.example/$1";
+                      patternType = "R";
+                    }
+                  ];
+                }
+              '';
+              description = ''
+                Read-only rules written to managed storage (storage.managed) for
+                each selected browser. Requires redirector.install = true.
+                Changes take effect after a full browser restart. Rules with
+                invalid regular expressions are ignored by the extension at runtime.
+              '';
+            };
           };
 
-          config = lib.mkIf cfg.install {
-            assertions = [
-              {
-                assertion = selectedBrowsers != [ ];
-                message = "redirector.install requires at least one enabled browser (programs.firefox.enable or programs.librewolf.enable), or set redirector.browsers.";
-              }
-            ]
-            ++ lib.concatMap (browser: [
-              {
-                assertion = config.programs.${browser}.enable;
-                message = "redirector.browsers includes ${browser}, but programs.${browser}.enable is false.";
-              }
-              {
-                assertion = methodFor browser != "policy" || wrapped browser;
-                message = "redirector.installMethod = \"policy\" requires Home Manager to wrap ${browser} (programs.${browser}.package != null).";
-              }
-            ]) selectedBrowsers;
+          config = lib.mkMerge [
+            {
+              assertions = [
+                {
+                  assertion = cfg.managed == null || cfg.install;
+                  message = "redirector.managed requires redirector.install = true.";
+                }
+              ];
+            }
+            (lib.mkIf cfg.install {
+              assertions = [
+                {
+                  assertion = selectedBrowsers != [ ];
+                  message = "redirector.install requires at least one enabled browser (programs.firefox.enable or programs.librewolf.enable), or set redirector.browsers.";
+                }
+              ]
+              ++ lib.concatMap (browser: [
+                {
+                  assertion = config.programs.${browser}.enable;
+                  message = "redirector.browsers includes ${browser}, but programs.${browser}.enable is false.";
+                }
+                {
+                  assertion = methodFor browser != "policy" || wrapped browser;
+                  message = "redirector.installMethod = \"policy\" requires Home Manager to wrap ${browser} (programs.${browser}.package != null).";
+                }
+              ]) selectedBrowsers;
 
-            warnings =
-              lib.optional cfg.allowUnsigned "Redirector: allowUnsigned = true disables add-on signature checks for the whole browser; prefer a signed XPI."
-              ++
-                lib.optional (cfg.allowUnsigned && builtins.elem "firefox" selectedBrowsers)
-                  "Redirector: allowUnsigned = true has no effect on nixpkgs Firefox release builds (signature enforcement is compiled in); use LibreWolf, firefox-devedition, or a signed XPI."
-              ++
-                lib.optional (!cfg.allowUnsigned && cfg.package.drvPath == defaultPackage.drvPath)
-                  "Redirector: allowUnsigned = false but the default XPI is unsigned; set allowUnsigned = true or provide a signed redirector.package.";
+              warnings =
+                lib.optional cfg.allowUnsigned "Redirector: allowUnsigned = true disables add-on signature checks for the whole browser; prefer a signed XPI."
+                ++
+                  lib.optional (cfg.allowUnsigned && builtins.elem "firefox" selectedBrowsers)
+                    "Redirector: allowUnsigned = true has no effect on nixpkgs Firefox release builds (signature enforcement is compiled in); use LibreWolf, firefox-devedition, or a signed XPI."
+                ++
+                  lib.optional (!cfg.allowUnsigned && cfg.package.drvPath == defaultPackage.drvPath)
+                    "Redirector: allowUnsigned = false but the default XPI is unsigned; set allowUnsigned = true or provide a signed redirector.package.";
 
-            programs = lib.genAttrs selectedBrowsers (browser: {
-              profiles = lib.genAttrs cfg.profiles.${browser} (_: {
-                settings = lib.mkMerge [
-                  (lib.mkIf cfg.allowUnsigned {
-                    "xpinstall.signatures.required" = false;
+              programs = lib.genAttrs selectedBrowsers (browser: {
+                profiles = lib.genAttrs cfg.profiles.${browser} (_: {
+                  settings = lib.mkMerge [
+                    (lib.mkIf cfg.allowUnsigned {
+                      "xpinstall.signatures.required" = false;
+                    })
+                    (lib.mkIf (methodFor browser == "profile") {
+                      "extensions.autoDisableScopes" = 14;
+                    })
+                  ];
+                  extensions.packages = lib.mkIf (methodFor browser == "profile") [ cfg.package ];
+                });
+                policies = lib.mkMerge [
+                  (lib.mkIf (methodFor browser == "policy") {
+                    ExtensionSettings.${extid} = {
+                      installation_mode = "force_installed";
+                      install_url = "file://${cfg.package}/redirector.xpi";
+                    };
                   })
-                  (lib.mkIf (methodFor browser == "profile") {
-                    "extensions.autoDisableScopes" = 14;
+                  (lib.mkIf (cfg.managed != null && wrapped browser) {
+                    "3rdparty".Extensions.${extid} = managedData;
                   })
                 ];
-                extensions.packages = lib.mkIf (methodFor browser == "profile") [ cfg.package ];
               });
-              policies = lib.mkIf (methodFor browser == "policy") {
-                ExtensionSettings.${extid} = {
-                  installation_mode = "force_installed";
-                  install_url = "file://${cfg.package}/redirector.xpi";
-                };
-              };
-            });
-          };
+
+              home.file = lib.mkIf (cfg.managed != null) (
+                lib.listToAttrs (
+                  map (
+                    browser:
+                    lib.nameValuePair "${managedPaths.${browser}}/${extid}.json" {
+                      text = managedManifest;
+                    }
+                  ) selectedBrowsers
+                )
+              );
+            })
+          ];
         };
     };
 }
