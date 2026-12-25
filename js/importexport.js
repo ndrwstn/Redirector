@@ -43,13 +43,16 @@ function importRedirects(ev) {
 		}
 
 		var imported = 0, existing = 0;
+		var existingRedirects = REDIRECTS.concat(MANAGED_REDIRECTS);
 		for (var i = 0; i < data.redirects.length; i++) {
 			var r = new Redirect(data.redirects[i]);
 			r.updateExampleResult();
-			if (REDIRECTS.some(function(i) { return new Redirect(i).equals(r);})) {
+			if (existingRedirects.some(function(i) { return new Redirect(i).equals(r);})) {
 				existing++;
 			} else {
-				REDIRECTS.push(r.toObject());
+				var obj = r.toObject();
+				REDIRECTS.push(obj);
+				existingRedirects.push(obj);
 				imported++;
 			}
 		}
