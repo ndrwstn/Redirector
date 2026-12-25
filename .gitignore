@@ -6,3 +6,5 @@ ffox.sh
 devprofile/*
 debug.sh
 *.pem
+result
+result-*
