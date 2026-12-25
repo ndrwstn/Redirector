@@ -17,8 +17,9 @@
 
       manifest = nixpkgs.lib.importJSON ./manifest.json;
       version = manifest.version;
-      # Build with the add-on ID declared in the repository manifest by default.
-      extensionId = manifest.browser_specific_settings.gecko.id;
+      # Dev-only fork ID for local/Nix builds. PR branches use the upstream ID
+      # from manifest.json so they do not change the add-on identity.
+      extensionId = "{f5b3c6db-d5f9-4ea0-ad74-313265f48ded}";
 
       extensionFiles = [
         ./manifest.json

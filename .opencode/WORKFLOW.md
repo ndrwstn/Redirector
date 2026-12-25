@@ -106,3 +106,7 @@ python3 build.py
 ```
 
 Load the extension in a browser to verify runtime behavior when needed.
+
+## Nix flake and dev-only settings
+
+`dev` is the long-term integration source for local Nix/Home Manager use. Its `flake.nix` builds the XPI with the fork add-on ID (`{f5b3c6db-d5f9-4ea0-ad74-313265f48ded}`); `pr/<topic>` builds with the upstream ID from `manifest.json`. Keep the fork ID commit out of PR branches; when merging a PR into `dev`, preserve this dev-only difference. `dev` also carries `.opencode/`, which PR branches must never include.
